@@ -1,10 +1,10 @@
 package s3batchstore
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -18,6 +18,10 @@ type TempFile[K comparable] struct {
 	file      *os.File
 	createdOn time.Time
 	tags      map[string]string
+
+	// slot is the reusable OS path index (>=0), or -1 when backed by an anonymous O_TMPFILE.
+	slot   int
+	closed bool
 
 	readonly bool
 	count    uint   // How many items are currently saved in the file
@@ -36,9 +40,7 @@ func (c *client[K]) NewTempFile(key string, tags map[string]string) (*TempFile[K
 }
 
 func NewTempFile[K comparable](key string, tags map[string]string) (*TempFile[K], error) {
-	pattern := filepath.Base(key)
-
-	file, err := os.CreateTemp(os.TempDir(), pattern)
+	file, slot, err := openTempFileBacking()
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +50,7 @@ func NewTempFile[K comparable](key string, tags map[string]string) (*TempFile[K]
 		file:      file,
 		createdOn: time.Now(),
 		tags:      tags,
+		slot:      slot,
 		indexes:   map[K]ObjectIndex{},
 	}, nil
 }
@@ -122,11 +125,29 @@ func (f *TempFile[K]) Indexes() map[K]ObjectIndex {
 	return f.indexes
 }
 
-// Close will delete the file, as it is no longer needed, and given that these files may be really large,
-// we want to avoid having then live in the os for a long period of time.
+// Close closes the underlying file descriptor and returns any reusable path slot to the pool.
+// Fixed-name slot files are kept on disk (truncated on next acquire) to avoid unique-name
+// dentry/inode slab growth. Anonymous O_TMPFILE inodes are destroyed when the FD closes.
 func (f *TempFile[K]) Close() error {
-	// This is a temp file, so on Close we delete it.
-	return os.Remove(f.file.Name())
+	if f.closed {
+		return nil
+	}
+	f.closed = true
+
+	var closeErr error
+	if f.file != nil {
+		closeErr = f.file.Close()
+		if errors.Is(closeErr, os.ErrClosed) {
+			closeErr = nil
+		}
+	}
+
+	if f.slot >= 0 {
+		releaseSlot(f.slot)
+		f.slot = -1
+	}
+
+	return closeErr
 }
 
 // MetaFileKey  returns the key to be used for the json meta file
