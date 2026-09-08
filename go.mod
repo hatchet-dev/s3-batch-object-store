@@ -1,8 +1,6 @@
 module github.com/hatchet-dev/s3-batch-object-store
 
-go 1.24.0
-
-toolchain go1.24.1
+go 1.26
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.39.1

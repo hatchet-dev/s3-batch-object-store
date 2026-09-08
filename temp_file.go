@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -36,9 +36,7 @@ func (c *client[K]) NewTempFile(key string, tags map[string]string) (*TempFile[K
 }
 
 func NewTempFile[K comparable](key string, tags map[string]string) (*TempFile[K], error) {
-	pattern := filepath.Base(key)
-
-	file, err := os.CreateTemp(os.TempDir(), pattern)
+	file, err := os.OpenFile(os.TempDir(), os.O_RDWR|syscall.O_TMPFILE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -122,11 +120,9 @@ func (f *TempFile[K]) Indexes() map[K]ObjectIndex {
 	return f.indexes
 }
 
-// Close will delete the file, as it is no longer needed, and given that these files may be really large,
-// we want to avoid having then live in the os for a long period of time.
+// Close releases the file, which deletes it since it was opened with O_TMPFILE.
 func (f *TempFile[K]) Close() error {
-	// This is a temp file, so on Close we delete it.
-	return os.Remove(f.file.Name())
+	return f.file.Close()
 }
 
 // MetaFileKey  returns the key to be used for the json meta file
